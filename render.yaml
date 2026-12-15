@@ -1,0 +1,41 @@
+# Render Blueprint — AI 비서실 릴레이 서버 + 무료 PostgreSQL
+# Render 대시보드 → New → Blueprint → 이 저장소를 고르면 아래가 그대로 만들어진다.
+services:
+  - type: web
+    name: ai-office-relay
+    runtime: python
+    plan: free
+    region: singapore
+    branch: main
+    buildCommand: pip install --upgrade pip && pip install -r requirements.txt
+    startCommand: uvicorn app.main:app --host 0.0.0.0 --port $PORT
+    healthCheckPath: /health
+    autoDeploy: true
+    envVars:
+      - key: PYTHON_VERSION
+        value: 3.11.11
+      - key: DATABASE_URL
+        fromDatabase:
+          name: ai-office-db
+          property: connectionString
+      # 아래 5개는 Render 대시보드에서 직접 입력한다(sync: false = 저장소에 값이 남지 않음)
+      - key: GOOGLE_CLIENT_ID
+        sync: false
+      - key: ALLOWED_EMAIL
+        sync: false
+      - key: SESSION_SECRET
+        sync: false
+      - key: RELAY_SHARED_KEY
+        sync: false
+      - key: GEMINI_API_KEY
+        sync: false
+      - key: GEMINI_MODEL
+        value: gemini-3.5-flash-lite
+      - key: CORS_ORIGINS
+        sync: false
+
+databases:
+  - name: ai-office-db
+    plan: free
+    databaseName: ai_office
+    user: ai_office
