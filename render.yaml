@@ -37,5 +37,6 @@ services:
 databases:
   - name: ai-office-db
     plan: free
+    region: singapore
     databaseName: ai_office
     user: ai_office
