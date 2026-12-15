@@ -67,6 +67,27 @@ def register(
     return {"ok": True, "agent": agent.to_dict()}
 
 
+@router.delete("/agents/{agent_name}")
+def delete_agent(
+    agent_name: str,
+    db: Session = Depends(get_db),
+) -> Dict[str, Any]:
+    """에이전트 삭제 — 이름을 바꾸기 전에 등록돼 남은 옛 행 정리용.
+
+    경로의 이름은 URL 인코딩해서 보낸다(`%EB%AE%A4%EC%A6%88-%EB%AF%B8%EC%86%8C`).
+    """
+    name = unquote(str(agent_name or "")).strip()
+    if not name:
+        raise HTTPException(status_code=http_status.HTTP_400_BAD_REQUEST, detail="에이전트 이름이 필요합니다.")
+    agent = db.scalar(select(Agent).where(Agent.name == name))
+    if agent is None:
+        raise HTTPException(status_code=http_status.HTTP_404_NOT_FOUND, detail="해당 에이전트를 찾을 수 없습니다.")
+    db.delete(agent)
+    db.commit()
+    log.info("agent deleted: %s", name)
+    return {"ok": True, "deleted": name}
+
+
 @router.post("/heartbeat")
 def heartbeat(
     x_agent_name: Optional[str] = Header(default=None, alias="X-Agent-Name"),
