@@ -66,7 +66,7 @@ def fake_gemini(monkeypatch):
     def _generate(prompt, *, image_data=None, transcript=(), instruction=None):
         calls["count"] += 1
         calls["images"].append(bool(image_data))
-        return f"[테스트 제미나이 답변 #{calls['count']}] {prompt[:40]}"
+        return f"[테스트 제메이 답변 #{calls['count']}] {prompt[:40]}"
 
     monkeypatch.setattr(gemini, "generate", _generate)
     return calls
@@ -187,7 +187,7 @@ def test_mention_routes_only_to_mentioned_agent(client):
     assert resp.status_code == 201, resp.text
     body = resp.json()
     assert body["targets"] == ["피클-김미소"]
-    assert body["replies"] == []          # 제미나이는 불리지 않음
+    assert body["replies"] == []          # 제메이는 불리지 않음
     assert len(body["pending"]) == 1
     pending = body["pending"][0]
     assert pending["target"] == "피클-김미소"
@@ -215,6 +215,40 @@ def test_mention_routes_only_to_mentioned_agent(client):
     assert client.get("/api/agent/messages", headers=AGENT_KEY_HEADERS).json()["count"] == 0
 
 
+def test_mention_jemay_routes_to_gemini(client):
+    headers = login(client)
+    register_agent(client)
+
+    body = client.post(
+        "/api/messages", headers=headers, json={"message": "@제메이 오늘 일정 정리해줘"}
+    ).json()
+    assert body["targets"] == ["gemini"]
+    assert body["pending"] == []
+    assert len(body["replies"]) == 1
+    assert body["replies"][0]["source"] == "gemini"
+
+
+def test_old_gemini_aliases_still_route_to_gemini(client):
+    headers = login(client)
+    register_agent(client)
+
+    for alias in ("@제미나이", "@Gemini", "@gemini", "@제미니", "@젬", "@gem"):
+        body = client.post(
+            "/api/messages", headers=headers, json={"message": f"{alias} 확인해줄래?"}
+        ).json()
+        assert body["targets"] == ["gemini"], alias
+        assert body["replies"][0]["source"] == "gemini", alias
+
+
+def test_agents_endpoint_reports_jemay_display_name(client):
+    headers = login(client)
+
+    body = client.get("/api/agents", headers=headers).json()
+    assert body["gemini"]["name"] == "gemini"
+    assert body["gemini"]["display_name"] == "제메이"
+    assert "제메이" in body["gemini"]["aliases"]
+
+
 def test_no_mention_asks_every_connected_ai(client):
     headers = login(client)
     register_agent(client, name="클로드", tags=("claude",))
@@ -223,7 +257,7 @@ def test_no_mention_asks_every_connected_ai(client):
     sources = [row["source"] for row in body["replies"]]
     assert "gemini" in sources
     assert sorted(row["target"] for row in body["pending"]) == ["클로드"]
-    # 멘션 없으면 제미나이 + 연결된 에이전트 전부가 1회씩
+    # 멘션 없으면 제메이 + 연결된 에이전트 전부가 1회씩
     assert "gemini" in body["targets"] and "클로드" in body["targets"]
 
 
@@ -235,7 +269,7 @@ def test_image_message_goes_to_gemini_vision(client, fake_gemini):
         json={"message": "이 가방 어때?", "image_data": "data:image/jpeg;base64,/9j/4AAQSkZJRg=="},
     ).json()
     assert body["replies"][0]["source"] == "gemini"
-    assert "[테스트 제미나이 답변" in body["replies"][0]["reply"]
+    assert "[테스트 제메이 답변" in body["replies"][0]["reply"]
     assert fake_gemini["images"][-1] is True  # inline_data 로 사진이 전달됨
 
 
@@ -334,7 +368,7 @@ def test_auto_meeting_turns(client, turns):
     assert len(state["messages"]) == turns
     assert state["done_turns"] == turns
     assert [row["turn_index"] for row in state["messages"]] == list(range(1, turns + 1))
-    # 제미나이/에이전트가 번갈아 발언
+    # 제메이/에이전트가 번갈아 발언
     assert state["messages"][0]["source"] == "gemini"
     assert state["messages"][1]["source"] == "피클-김미소"
 

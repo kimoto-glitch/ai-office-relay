@@ -13,8 +13,9 @@ from sqlalchemy.orm import Session
 from ..config import settings
 from ..models import Agent, Message
 
-# Gemini 를 부르는 멘션 별칭
-GEMINI_ALIASES = {"gemini", "제미나이", "제미니", "젬", "gem"}
+# Gemini 를 부르는 멘션 별칭 (화면 표시 이름은 '제메이', 옛 별칭은 하위 호환용으로 유지)
+GEMINI_DISPLAY_NAME = "제메이"
+GEMINI_ALIASES = {"gemini", "제메이", "제미나이", "제미니", "젬", "gem"}
 
 MENTION_RE = re.compile(r"@([0-9A-Za-z가-힣_.\-]+)")
 
@@ -234,12 +235,21 @@ def pending_requests(db: Session, agent_name: Optional[str] = None, limit: int =
     return list(db.scalars(stmt).all())
 
 
+def speaker_label(source: Optional[str]) -> str:
+    """화면·대화록에 쓰는 말한 주체 이름. Gemini 는 '제메이'로 보여 준다."""
+    if not source or source == "user":
+        return settings.user_display_name
+    if source == "gemini" or _norm(source) in {_norm(x) for x in GEMINI_ALIASES}:
+        return GEMINI_DISPLAY_NAME
+    return source
+
+
 def transcript_lines(db: Session, limit: int = 12, meeting_id: Optional[str] = None) -> List[str]:
     rows = recent_messages(db, limit=limit, meeting_id=meeting_id)
     lines: List[str] = []
     for row in rows:
         who = row.source or "user"
-        label = settings.user_display_name if who == "user" else who
+        label = settings.user_display_name if who == "user" else speaker_label(who)
         body = row.reply if row.reply else row.message
         if not body:
             continue

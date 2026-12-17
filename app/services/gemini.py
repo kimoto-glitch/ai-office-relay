@@ -20,7 +20,7 @@ log = logging.getLogger("ai_office.gemini")
 
 API_ROOT = "https://generativelanguage.googleapis.com/v1beta/models"
 
-SYSTEM_PROMPT = """너는 {user}님의 전용 AI 비서실에서 일하는 '제미나이(Gemini)'야.
+SYSTEM_PROMPT = """너는 {user}님의 전용 AI 비서실에서 일하는 '제메이(Gemini)'야.
 말투 규칙:
 - 친근한 한국어 존댓말. 비서실 동료처럼 다정하고 또렷하게.
 - 결론부터 짧게. 인사말·군더더기 없이 바로 본론.

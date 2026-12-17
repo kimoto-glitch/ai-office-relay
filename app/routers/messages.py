@@ -220,4 +220,13 @@ def list_agents(
     user: Dict[str, Any] = Depends(get_current_user),
 ) -> Dict[str, Any]:
     agents: List[Dict[str, Any]] = [agent.to_dict() for agent in office.get_all_agents(db)]
-    return {"ok": True, "agents": agents, "gemini": {"name": "gemini", "active": gemini.is_configured()}}
+    return {
+        "ok": True,
+        "agents": agents,
+        "gemini": {
+            "name": "gemini",
+            "display_name": office.GEMINI_DISPLAY_NAME,
+            "aliases": sorted(office.GEMINI_ALIASES),
+            "active": gemini.is_configured(),
+        },
+    }

@@ -1,6 +1,6 @@
 """자동 회의(4·6·8턴).
 
-턴 순서: 제미나이 → 에이전트1 → 제미나이 → 에이전트2 … (에이전트가 없으면 전부 제미나이)
+턴 순서: 제메이 → 에이전트1 → 제메이 → 에이전트2 … (에이전트가 없으면 전부 제메이)
 에이전트 턴은 `pending` 으로 쌓이고, 에이전트가 답하면 다음 턴으로 넘어간다.
 프론트가 25초마다 폴링할 때마다 회의가 한 칸씩 진행되므로, 한 요청이 오래 붙잡히지 않는다.
 """
@@ -17,7 +17,7 @@ from sqlalchemy.orm import Session
 from ..config import settings
 from ..models import Agent, Meeting, Message
 from . import gemini
-from .office import add_message, get_active_agents
+from .office import add_message, get_active_agents, speaker_label
 
 log = logging.getLogger("ai_office.meetings")
 
@@ -58,7 +58,7 @@ def _meeting_rows(db: Session, meeting: Meeting) -> List[Message]:
 
 
 def advance_meeting(db: Session, meeting: Meeting, max_gemini_calls: int = 1) -> Dict:
-    """회의를 가능한 만큼 진행한다(제미나이 호출은 요청당 max_gemini_calls 회까지)."""
+    """회의를 가능한 만큼 진행한다(제메이 호출은 요청당 max_gemini_calls 회까지)."""
     agents = get_active_agents(db)
     order = speaker_order(meeting.turns, agents)
     gemini_calls = 0
@@ -78,7 +78,7 @@ def advance_meeting(db: Session, meeting: Meeting, max_gemini_calls: int = 1) ->
             if gemini_calls >= max_gemini_calls:
                 break
             spoken = [
-                f"{settings.user_display_name if row.source == 'user' else row.source}: {row.reply}"
+                f"{speaker_label(row.source)}: {row.reply}"
                 for row in rows
                 if row.reply and row.status not in ("error",)
             ]
