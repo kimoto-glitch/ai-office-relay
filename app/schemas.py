@@ -92,4 +92,6 @@ class HealthResponse(BaseModel):
     ok: bool
     db: str
     model: Optional[str] = None
+    claude_model: Optional[str] = None
+    claude_configured: bool = False
     version: Optional[str] = None

@@ -13,14 +13,92 @@ from sqlalchemy.orm import Session
 from fastapi import APIRouter, Depends, HTTPException, Query, status as http_status
 
 from ..auth import get_current_user
+from ..config import settings
 from ..db import get_db
 from ..models import Meeting, Message
 from ..schemas import MessageCreate, StatusUpdate
-from ..services import gemini, meetings as meeting_service, office
+from ..services import claude, gemini, meetings as meeting_service, office
 
 log = logging.getLogger("ai_office.routes.messages")
 
 router = APIRouter(prefix="/api", tags=["messages"])
+
+
+def _builtin_payload() -> List[Dict[str, Any]]:
+    """내장 AI(제메이·클로드) 목록 — 웹 UI 칩·발화자 표시용."""
+    return [
+        {
+            "name": "gemini",
+            "display_name": office.GEMINI_DISPLAY_NAME,
+            "aliases": sorted(office.GEMINI_ALIASES),
+            "active": gemini.is_configured(),
+        },
+        {
+            "name": "claude",
+            "display_name": office.CLAUDE_DISPLAY_NAME,
+            "aliases": sorted(office.CLAUDE_ALIASES),
+            "active": claude.is_configured(),
+        },
+    ]
+
+
+def _builtin_reply(
+    db: Session,
+    *,
+    target: str,
+    text: str,
+    image_data: Optional[str],
+    transcript: List[str],
+    parent_id: int,
+    targets: List[str],
+) -> Message:
+    """내장 AI(제메이·클로드) 즉답 1건을 대화록에 남긴다."""
+    if target == "gemini":
+        reply_text = gemini.generate(text, image_data=image_data, transcript=transcript)
+        if reply_text:
+            return office.add_message(
+                db,
+                source="gemini",
+                reply=reply_text,
+                status="done",
+                parent_id=parent_id,
+                meta={"kind": "answer", "mentions": targets},
+            )
+        return office.add_message(
+            db,
+            source="gemini",
+            status="error",
+            parent_id=parent_id,
+            meta={"kind": "answer", "error": "gemini_unavailable", "mentions": targets},
+        )
+
+    # --- Claude ---
+    if not claude.is_configured():
+        return office.add_message(
+            db,
+            source="claude",
+            reply=claude.NOT_CONFIGURED_MESSAGE,
+            status="done",
+            parent_id=parent_id,
+            meta={"kind": "answer", "mentions": targets, "notice": "claude_not_configured"},
+        )
+    reply_text = claude.generate(text, image_data=image_data, transcript=transcript)
+    if reply_text:
+        return office.add_message(
+            db,
+            source="claude",
+            reply=reply_text,
+            status="done",
+            parent_id=parent_id,
+            meta={"kind": "answer", "mentions": targets},
+        )
+    return office.add_message(
+        db,
+        source="claude",
+        status="error",
+        parent_id=parent_id,
+        meta={"kind": "answer", "error": "claude_unavailable", "mentions": targets},
+    )
 
 
 def _pending_summary(db: Session) -> Dict[str, int]:
@@ -64,6 +142,9 @@ def list_messages(
         "total": office.count_messages(db),
         "server_time": datetime.now(timezone.utc).isoformat(),
         "model": gemini.settings.gemini_model,
+        "claude_model": settings.anthropic_model,
+        "claude_configured": claude.is_configured(),
+        "assistants": _builtin_payload(),
     }
 
 
@@ -110,29 +191,22 @@ def create_message(
     result["targets"] = targets
     transcript = office.transcript_lines(db, limit=6)
 
-    if "gemini" in targets:
-        reply_text = gemini.generate(text or "첨부한 사진 봐줘.", image_data=payload.image_data, transcript=transcript)
-        if reply_text:
-            row = office.add_message(
+    if "gemini" in targets or "claude" in targets:
+        for target in targets:
+            if target not in office.BUILTIN_TARGETS:
+                continue
+            row = _builtin_reply(
                 db,
-                source="gemini",
-                reply=reply_text,
-                status="done",
+                target=target,
+                text=text or "첨부한 사진 봐줘.",
+                image_data=payload.image_data,
+                transcript=transcript,
                 parent_id=user_row.id,
-                meta={"kind": "answer", "mentions": targets},
-            )
-            result["replies"].append(row.to_dict())
-        else:
-            row = office.add_message(
-                db,
-                source="gemini",
-                status="error",
-                parent_id=user_row.id,
-                meta={"kind": "answer", "error": "gemini_unavailable", "mentions": targets},
+                targets=targets,
             )
             result["replies"].append(row.to_dict())
 
-    agent_targets = [target for target in targets if target != "gemini"]
+    agent_targets = [target for target in targets if target not in office.BUILTIN_TARGETS]
     for target in agent_targets:
         row = office.add_message(
             db,
@@ -220,13 +294,10 @@ def list_agents(
     user: Dict[str, Any] = Depends(get_current_user),
 ) -> Dict[str, Any]:
     agents: List[Dict[str, Any]] = [agent.to_dict() for agent in office.get_all_agents(db)]
+    builtins = {item["name"]: item for item in _builtin_payload()}
     return {
         "ok": True,
         "agents": agents,
-        "gemini": {
-            "name": "gemini",
-            "display_name": office.GEMINI_DISPLAY_NAME,
-            "aliases": sorted(office.GEMINI_ALIASES),
-            "active": gemini.is_configured(),
-        },
+        "gemini": builtins["gemini"],
+        "claude": builtins["claude"],
     }

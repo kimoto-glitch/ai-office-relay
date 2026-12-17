@@ -61,6 +61,15 @@ class Settings:
     )
     gemini_timeout: float = field(default_factory=lambda: _env_float("GEMINI_TIMEOUT", 25.0))
 
+    # --- Claude (Anthropic) ---
+    anthropic_api_key: str = field(default_factory=lambda: _env("ANTHROPIC_API_KEY"))
+    anthropic_model: str = field(default_factory=lambda: _env("ANTHROPIC_MODEL", "claude-sonnet-5-5"))
+    anthropic_fallback_models: List[str] = field(
+        default_factory=lambda: _env_list("ANTHROPIC_FALLBACK_MODELS", "claude-sonnet-4-6,claude-haiku-5-5")
+    )
+    anthropic_max_tokens: int = field(default_factory=lambda: _env_int("ANTHROPIC_MAX_TOKENS", 1200))
+    anthropic_timeout: float = field(default_factory=lambda: _env_float("ANTHROPIC_TIMEOUT", 30.0))
+
     # --- CORS ---
     cors_origins: List[str] = field(
         default_factory=lambda: _env_list(
@@ -78,7 +87,7 @@ class Settings:
     init_db_max_delay: float = field(default_factory=lambda: _env_float("INIT_DB_MAX_DELAY", 20.0))
     # 서버가 스스로를 소개할 때 쓰는 이름
     office_name: str = field(default_factory=lambda: _env("OFFICE_NAME", "AI 비서실"))
-    user_display_name: str = field(default_factory=lambda: _env("USER_DISPLAY_NAME", "김미소"))
+    user_display_name: str = field(default_factory=lambda: _env("USER_DISPLAY_NAME", "방장님"))
 
     def missing_critical(self) -> List[str]:
         """배포에 반드시 필요한 값 중 비어 있는 것들."""

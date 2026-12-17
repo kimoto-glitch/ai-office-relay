@@ -21,12 +21,12 @@ from .routers import auth as auth_router
 from .routers import meetings as meetings_router
 from .routers import messages as messages_router
 from .schemas import HealthResponse
-from .services import gemini
+from .services import claude, gemini
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s %(message)s")
 log = logging.getLogger("ai_office")
 
-VERSION = "1.0.0"
+VERSION = "1.1.0"
 
 
 @asynccontextmanager
@@ -36,6 +36,8 @@ async def lifespan(app: FastAPI):
         log.warning("환경변수 누락: %s — 로그인/에이전트 API 가 동작하지 않습니다.", ", ".join(missing))
     if not gemini.is_configured():
         log.warning("GEMINI_API_KEY 없음 — Gemini 응답 대신 에이전트 대기열로 넘어갑니다.")
+    if not claude.is_configured():
+        log.warning("ANTHROPIC_API_KEY 없음 — @클로드 호출에는 API 키 안내만 돌려줍니다.")
     try:
         db_module.init_db()
     except Exception as exc:  # 서버는 뜨고, /health 가 503 으로 알려준다
@@ -46,7 +48,7 @@ async def lifespan(app: FastAPI):
 app = FastAPI(
     title="AI 비서실 Relay",
     version=VERSION,
-    description="김미소님 전용 AI 비서실 — 웹(Google 로그인) + AI 에이전트(X-API-Key) 릴레이 서버",
+    description="또또순이님 전용 AI 비서실 — 웹(Google 로그인) + AI 에이전트(X-API-Key) 릴레이 서버",
     lifespan=lifespan,
 )
 
@@ -74,6 +76,8 @@ def health(response: Response) -> HealthResponse:
         ok=db_ok,
         db="ok" if db_ok else "error",
         model=settings.gemini_model,
+        claude_model=settings.anthropic_model,
+        claude_configured=claude.is_configured(),
         version=VERSION,
     )
 

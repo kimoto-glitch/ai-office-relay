@@ -29,6 +29,7 @@ def auth_config() -> Dict[str, Any]:
         "ok": True,
         "google_client_id": settings.google_client_id,
         "office_name": settings.office_name,
+        "user_display_name": settings.user_display_name,
         "session_days": settings.session_days,
         "configured": not settings.missing_critical(),
     }

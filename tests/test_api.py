@@ -23,6 +23,9 @@ os.environ["SESSION_SECRET"] = "test-session-secret-for-pytest-only-0123456789"
 os.environ["RELAY_SHARED_KEY"] = "test-relay-key-abc123"
 os.environ["GEMINI_API_KEY"] = ""
 os.environ["GEMINI_MODEL"] = "gemini-3.5-flash-lite"
+os.environ["ANTHROPIC_API_KEY"] = ""
+os.environ["ANTHROPIC_MODEL"] = "claude-sonnet-5-5"
+os.environ["ANTHROPIC_FALLBACK_MODELS"] = "claude-sonnet-4-6,claude-haiku-5-5"
 os.environ["CORS_ORIGINS"] = "https://kimmiso.github.io"
 
 import pytest  # noqa: E402
@@ -34,7 +37,7 @@ from app import db as db_module  # noqa: E402
 from app.main import app  # noqa: E402
 from app.models import Agent, Base, Meeting, Message  # noqa: E402
 from app.routers import auth as auth_router  # noqa: E402
-from app.services import gemini  # noqa: E402
+from app.services import claude, gemini  # noqa: E402
 
 AGENT_KEY_HEADERS = {"X-API-Key": "test-relay-key-abc123"}
 
@@ -251,14 +254,15 @@ def test_agents_endpoint_reports_jemay_display_name(client):
 
 def test_no_mention_asks_every_connected_ai(client):
     headers = login(client)
-    register_agent(client, name="클로드", tags=("claude",))
+    register_agent(client, name="피클-김미소", tags=("미소",))
 
     body = client.post("/api/messages", headers=headers, json={"message": "오늘 일정 정리해줘"}).json()
     sources = [row["source"] for row in body["replies"]]
     assert "gemini" in sources
-    assert sorted(row["target"] for row in body["pending"]) == ["클로드"]
-    # 멘션 없으면 제메이 + 연결된 에이전트 전부가 1회씩
-    assert "gemini" in body["targets"] and "클로드" in body["targets"]
+    assert sorted(row["target"] for row in body["pending"]) == ["피클-김미소"]
+    # 멘션 없으면 제메이 + 연결된 에이전트 전부가 1회씩 (클로드는 API 키가 있을 때만)
+    assert "gemini" in body["targets"] and "피클-김미소" in body["targets"]
+    assert "claude" not in body["targets"]
 
 
 def test_image_message_goes_to_gemini_vision(client, fake_gemini):
@@ -450,6 +454,7 @@ def test_agent_state_and_public_config(client):
 
     config = client.get("/api/auth/config").json()
     assert config["google_client_id"] and config["configured"] is True
+    assert config["user_display_name"] == "방장님"
 
 
 # --------------------------------------------------------------------------- #
@@ -561,3 +566,246 @@ def test_cors_allows_github_pages_origin(client):
     assert resp.status_code in (200, 204)
     assert resp.headers.get("access-control-allow-origin") == "https://kimmiso.github.io"
     assert resp.headers.get("access-control-allow-credentials") == "true"
+
+
+# --------------------------------------------------------------------------- #
+# 11. Claude(Anthropic) 연동
+# --------------------------------------------------------------------------- #
+def test_health_reports_claude_settings(client):
+    body = client.get("/health").json()
+    assert body["model"] == "gemini-3.5-flash-lite"
+    assert body["claude_model"] == "claude-sonnet-5-5"
+    assert body["claude_configured"] is False
+
+
+def test_agents_endpoint_reports_claude(client):
+    headers = login(client)
+    body = client.get("/api/agents", headers=headers).json()
+    assert body["claude"]["name"] == "claude"
+    assert body["claude"]["display_name"] == "클로드"
+    assert {"claude", "클로드", "클"} <= set(body["claude"]["aliases"])
+    assert body["claude"]["active"] is False
+
+    listing = client.get("/api/messages", headers=headers).json()
+    assert [item["name"] for item in listing["assistants"]] == ["gemini", "claude"]
+    assert listing["claude_model"] == "claude-sonnet-5-5"
+    assert listing["claude_configured"] is False
+
+
+@pytest.mark.parametrize("alias", ["@클로드", "@claude", "@Claude", "@CLAUDE", "@클"])
+def test_claude_mention_without_key_returns_friendly_notice(client, alias):
+    headers = login(client)
+    body = client.post(
+        "/api/messages", headers=headers, json={"message": f"{alias} 오늘 일정 정리해줘"}
+    ).json()
+    assert body["targets"] == ["claude"]
+    assert body["pending"] == []
+    assert len(body["replies"]) == 1
+    reply = body["replies"][0]
+    assert reply["source"] == "claude"
+    assert "클로드 API 키가 아직 설정되지 않았어요" in reply["reply"]
+    assert "ANTHROPIC_API_KEY" in reply["reply"]
+    assert reply["status"] == "done"
+    assert reply["meta"]["notice"] == "claude_not_configured"
+
+
+def test_claude_mention_replies_when_configured(client, monkeypatch):
+    headers = login(client)
+    calls = {"count": 0, "images": []}
+
+    def _generate(prompt, *, image_data=None, transcript=(), instruction=None):
+        calls["count"] += 1
+        calls["images"].append(bool(image_data))
+        return f"[테스트 클로드 답변 #{calls['count']}] {prompt[:40]}"
+
+    monkeypatch.setattr(claude, "is_configured", lambda: True)
+    monkeypatch.setattr(claude, "generate", _generate)
+
+    body = client.post(
+        "/api/messages",
+        headers=headers,
+        json={
+            "message": "@클로드 이 가방 어때?",
+            "image_data": "data:image/jpeg;base64,/9j/4AAQSkZJRg==",
+        },
+    ).json()
+    assert body["targets"] == ["claude"]
+    assert body["pending"] == []
+    reply = body["replies"][0]
+    assert reply["source"] == "claude"
+    assert "[테스트 클로드 답변 #1]" in reply["reply"]
+    assert reply["status"] == "done"
+    assert calls["images"][-1] is True
+
+
+def test_no_mention_includes_claude_when_configured(client, monkeypatch):
+    headers = login(client)
+    register_agent(client, name="피클-김미소", tags=("미소",))
+    monkeypatch.setattr(claude, "is_configured", lambda: True)
+    monkeypatch.setattr(claude, "generate", lambda prompt, **kwargs: "[테스트 클로드 답변]")
+
+    body = client.post("/api/messages", headers=headers, json={"message": "오늘 일정 정리해줘"}).json()
+    assert body["targets"] == ["gemini", "claude", "피클-김미소"]
+    assert [row["source"] for row in body["replies"]] == ["gemini", "claude"]
+    assert [row["target"] for row in body["pending"]] == ["피클-김미소"]
+
+
+def test_speaker_label_shows_claude(client):
+    from app.services import office
+
+    assert office.CLAUDE_DISPLAY_NAME == "클로드"
+    assert office.speaker_label("claude") == "클로드"
+    assert office.speaker_label("클로드") == "클로드"
+    assert office.speaker_label("클") == "클로드"
+    assert office.speaker_label("user") == "방장님"
+    assert office.speaker_label(None) == "방장님"
+
+
+def test_system_prompts_address_user_as_chairman(client):
+    from app.services import claude as claude_service
+    from app.services import gemini as gemini_service
+
+    assert gemini_service._system_text().startswith(
+        "너는 방장님의 전용 AI 비서실에서 일하는 '제메이(Gemini)'야."
+    )
+    assert claude_service._system_text().startswith(
+        "너는 방장님의 전용 AI 비서실에서 일하는 '클로드(Claude)'야."
+    )
+
+
+def test_meeting_includes_claude_when_configured(client, monkeypatch):
+    headers = login(client)
+    register_agent(client, name="피클-김미소", tags=("미소",))
+    monkeypatch.setattr(claude, "is_configured", lambda: True)
+    monkeypatch.setattr(
+        claude, "generate", lambda prompt, **kwargs: f"[테스트 클로드 회의 발언] {prompt[:20]}"
+    )
+
+    body = client.post(
+        "/api/messages", headers=headers, json={"message": "회의하자", "meeting_turns": 4}
+    ).json()
+    state = _run_meeting(client, headers, "피클-김미소", body["meeting"]["id"])
+    assert state["status"] == "done"
+    assert [row["source"] for row in state["messages"]] == [
+        "gemini",
+        "피클-김미소",
+        "gemini",
+        "claude",
+    ]
+
+
+def _fake_claude_settings(monkeypatch, **overrides):
+    from types import SimpleNamespace
+
+    values = {
+        "anthropic_api_key": "sk-ant-test-key",
+        "anthropic_model": "claude-sonnet-5-5",
+        "anthropic_fallback_models": ["claude-sonnet-4-6", "claude-haiku-5-5"],
+        "anthropic_max_tokens": 1200,
+        "anthropic_timeout": 30.0,
+        "user_display_name": "방장님",
+    }
+    values.update(overrides)
+    monkeypatch.setattr(claude, "settings", SimpleNamespace(**values))
+
+
+class _FakeResponse:
+    def __init__(self, status_code, payload):
+        self.status_code = status_code
+        self._payload = payload
+        self.text = str(payload)
+
+    def json(self):
+        return self._payload
+
+
+class _FakeClient:
+    def __init__(self, responses, captured):
+        self._responses = responses
+        self._captured = captured
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *args):
+        return False
+
+    def post(self, url, json=None, headers=None):
+        self._captured.append({"url": url, "json": json, "headers": headers})
+        if self._responses:
+            return self._responses.pop(0)
+        return _FakeResponse(200, {"content": []})
+
+
+def test_claude_generate_calls_anthropic_messages_api(monkeypatch):
+    _fake_claude_settings(monkeypatch)
+    captured = []
+    response = _FakeResponse(
+        200,
+        {
+            "content": [{"type": "text", "text": "안녕하세요, 클로드예요."}],
+            "stop_reason": "end_turn",
+        },
+    )
+    monkeypatch.setattr(claude.httpx, "Client", lambda timeout=None: _FakeClient([response], captured))
+
+    text = claude.generate(
+        "안녕",
+        image_data="data:image/jpeg;base64,AAAA",
+        transcript=["또또순이: 지난 질문"],
+    )
+    assert text == "안녕하세요, 클로드예요."
+
+    request = captured[0]
+    assert request["url"] == "https://api.anthropic.com/v1/messages"
+    assert request["headers"]["x-api-key"] == "sk-ant-test-key"
+    assert request["headers"]["anthropic-version"] == "2026-10-21"
+    body = request["json"]
+    assert body["model"] == "claude-sonnet-5-5"
+    assert body["max_tokens"] == 1200
+    assert body["system"].startswith("너는 방장님의 전용 AI 비서실에서 일하는 '클로드(Claude)'야.")
+    # 2026-10-21 버전부터 sampling 파라미터는 400 이므로 보내지 않는다
+    assert "temperature" not in body and "top_p" not in body and "top_k" not in body
+    content = body["messages"][0]["content"]
+    assert content[0]["type"] == "text"
+    assert "지난 질문" in content[0]["text"] and "안녕" in content[0]["text"]
+    assert content[1] == {
+        "type": "image",
+        "source": {"type": "base64", "media_type": "image/jpeg", "data": "AAAA"},
+    }
+
+
+def test_claude_generate_falls_back_to_next_model_on_404(monkeypatch):
+    _fake_claude_settings(monkeypatch)
+    captured = []
+    responses = [
+        _FakeResponse(404, {"type": "error", "error": {"message": "model: not found"}}),
+        _FakeResponse(
+            200,
+            {"content": [{"type": "text", "text": "대체 모델 답변"}], "stop_reason": "end_turn"},
+        ),
+    ]
+    monkeypatch.setattr(claude.httpx, "Client", lambda timeout=None: _FakeClient(responses, captured))
+
+    text = claude.generate("확인")
+    assert text == "대체 모델 답변"
+    assert [request["json"]["model"] for request in captured] == ["claude-sonnet-5-5", "claude-sonnet-4-6"]
+
+
+def test_claude_generate_returns_none_without_key(monkeypatch):
+    _fake_claude_settings(monkeypatch, anthropic_api_key="")
+    assert claude.is_configured() is False
+    assert claude.generate("확인") is None
+
+
+def test_claude_generate_returns_none_on_http_error(monkeypatch):
+    _fake_claude_settings(monkeypatch)
+    captured = []
+    response = _FakeResponse(401, {"type": "error", "error": {"message": "invalid x-api-key"}})
+    monkeypatch.setattr(
+        claude.httpx, "Client", lambda timeout=None: _FakeClient([response] * 3, captured)
+    )
+
+    assert claude.generate("확인") is None
+    # 401 은 모델을 바꿔도 소용없으므로 한 번만 시도한다
+    assert len(captured) == 1

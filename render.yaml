@@ -31,6 +31,13 @@ services:
         sync: false
       - key: GEMINI_MODEL
         value: gemini-3.5-flash-lite
+      # Claude(Anthropic) — API 키는 Render 대시보드에서 직접 입력한다
+      - key: ANTHROPIC_API_KEY
+        sync: false
+      - key: ANTHROPIC_MODEL
+        value: claude-sonnet-5-5
+      - key: ANTHROPIC_FALLBACK_MODELS
+        value: claude-sonnet-4-6,claude-haiku-5-5
       - key: CORS_ORIGINS
         sync: false
 

@@ -12,16 +12,28 @@ from sqlalchemy.orm import Session
 
 from ..config import settings
 from ..models import Agent, Message
+from . import claude
 
 # Gemini 를 부르는 멘션 별칭 (화면 표시 이름은 '제메이', 옛 별칭은 하위 호환용으로 유지)
 GEMINI_DISPLAY_NAME = "제메이"
 GEMINI_ALIASES = {"gemini", "제메이", "제미나이", "제미니", "젬", "gem"}
+
+# Claude 를 부르는 멘션 별칭 (화면 표시 이름은 '클로드')
+CLAUDE_DISPLAY_NAME = "클로드"
+CLAUDE_ALIASES = {"claude", "클로드", "클"}
+
+# 내장(서버 직접 호출) AI 타겟 키
+BUILTIN_TARGETS = ("gemini", "claude")
 
 MENTION_RE = re.compile(r"@([0-9A-Za-z가-힣_.\-]+)")
 
 
 def _norm(text: str) -> str:
     return re.sub(r"[\s_\-]+", "", (text or "").lower())
+
+
+_GEMINI_KEYS = {_norm(alias) for alias in GEMINI_ALIASES}
+_CLAUDE_KEYS = {_norm(alias) for alias in CLAUDE_ALIASES}
 
 
 # --------------------------------------------------------------------------- #
@@ -88,12 +100,14 @@ def extract_mentions(text: str) -> List[str]:
 
 
 def resolve_mention(token: str, agents: Sequence[Agent]) -> Optional[str]:
-    """멘션 토큰 → 타겟 키('gemini' 또는 에이전트 name)."""
+    """멘션 토큰 → 타겟 키('gemini'·'claude' 또는 에이전트 name)."""
     key = _norm(token.lstrip("@"))
     if not key:
         return None
-    if key in {_norm(a) for a in GEMINI_ALIASES}:
+    if key in _GEMINI_KEYS:
         return "gemini"
+    if key in _CLAUDE_KEYS:
+        return "claude"
     for agent in agents:
         candidates = [agent.name, agent.display_name or "", *agent.tags_list()]
         if any(_norm(c) == key for c in candidates if c):
@@ -104,8 +118,8 @@ def resolve_mention(token: str, agents: Sequence[Agent]) -> Optional[str]:
 def resolve_targets(db: Session, text: str, explicit: Optional[Iterable[str]] = None) -> List[str]:
     """질문 하나를 누가 답할지 결정한다.
 
-    - `@멘션` 이 있으면 그 대상만 (Gemini 포함)
-    - 멘션이 없으면 연결된 AI 전부(Gemini + 활성 에이전트)가 각각 1회씩
+    - `@멘션` 이 있으면 그 대상만 (Gemini·Claude 포함)
+    - 멘션이 없으면 연결된 AI 전부(Gemini + 설정된 Claude + 활성 에이전트)가 각각 1회씩
     """
     agents = get_active_agents(db)
     tokens: List[str] = list(explicit or []) + extract_mentions(text)
@@ -118,6 +132,8 @@ def resolve_targets(db: Session, text: str, explicit: Optional[Iterable[str]] = 
         return targets
 
     targets = ["gemini"]
+    if claude.is_configured():
+        targets.append("claude")
     for agent in agents:
         if agent.name not in targets:
             targets.append(agent.name)
@@ -236,11 +252,13 @@ def pending_requests(db: Session, agent_name: Optional[str] = None, limit: int =
 
 
 def speaker_label(source: Optional[str]) -> str:
-    """화면·대화록에 쓰는 말한 주체 이름. Gemini 는 '제메이'로 보여 준다."""
+    """화면·대화록에 쓰는 말한 주체 이름. Gemini 는 '제메이', Claude 는 '클로드'로 보여 준다."""
     if not source or source == "user":
         return settings.user_display_name
-    if source == "gemini" or _norm(source) in {_norm(x) for x in GEMINI_ALIASES}:
+    if source == "gemini" or _norm(source) in _GEMINI_KEYS:
         return GEMINI_DISPLAY_NAME
+    if source == "claude" or _norm(source) in _CLAUDE_KEYS:
+        return CLAUDE_DISPLAY_NAME
     return source
 
 
